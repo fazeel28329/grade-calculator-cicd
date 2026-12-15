@@ -1,5 +1,5 @@
 
-name: CI-CD Pipeline
+name: CI-CD Pipeline with JMeter
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build and Test Application
+    name: Build, Test and Performance Testing
     runs-on: ubuntu-latest
 
     steps:
@@ -33,8 +33,59 @@ jobs:
       - name: Validate JavaScript
         run: node --check script.js
 
-      - name: Verify Vercel website
+      - name: Verify Vercel deployment
         run: |
-          curl --fail --show-error --silent --location https://grade-calculator-cicd.vercel.app/ -o website.html
+          curl --fail --location --retry 5 https://grade-calculator-cicd.vercel.app/ -o website.html
           grep -q "Student Grade Calculator" website.html
-          echo "Website verification successful!"
+          echo "Vercel website verified successfully"
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Apache JMeter
+        run: |
+          curl --fail --location --retry 3 https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz -o jmeter.tgz
+          tar -xzf jmeter.tgz
+          ./apache-jmeter-5.6.3/bin/jmeter --version
+
+      - name: Run JMeter performance testing
+        run: |
+          mkdir -p results
+          ./apache-jmeter-5.6.3/bin/jmeter \
+            -n \
+            -t load-test.jmx \
+            -l results/results.jtl \
+            -j results/jmeter.log \
+            -e \
+            -o results/html-report
+
+      - name: Validate performance test results
+        run: |
+          python3 - <<'PY'
+          import csv
+
+          with open("results/results.jtl") as file:
+              rows = list(csv.DictReader(file))
+
+          total = len(rows)
+          failed = sum(row["success"].lower() != "true" for row in rows)
+
+          print(f"Total requests: {total}")
+          print(f"Successful requests: {total - failed}")
+          print(f"Failed requests: {failed}")
+
+          if total != 50 or failed > 0:
+              raise SystemExit("Performance testing failed")
+
+          print("Performance testing passed successfully")
+          PY
+
+      - name: Upload JMeter performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jmeter-performance-report
+          path: results/
